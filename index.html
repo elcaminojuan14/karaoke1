@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>Mi Karaoke Spotify</title>
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif}
+:root{--tam:22px}
+body{margin:0;background:#111;color:#fff;padding:14px;max-width:800px;margin:auto}
+h1{font-size:20px}p{color:#aaa;font-size:14px}
+select{width:100%;background:#1e1e1e;color:#fff;border:1px solid #333;border-radius:12px;padding:13px;margin:6px 0;font-size:16px}
+button{background:#1db954;color:#000;border:0;border-radius:12px;padding:16px;font-weight:800;width:100%;margin:6px 0;font-size:17px}
+button.sec{background:#2a2a2a;color:#fff}
+.fila{display:flex;gap:8px}
+.fila button{flex:1}
+.linea{padding:11px;border-radius:12px;opacity:.45;text-align:center}
+.orig{font-size:calc(var(--tam) * .75);font-weight:800;font-family:system-ui,sans-serif}
+.trad{color:#7dd3fc;font-size:calc(var(--tam) * .75);margin-top:4px;font-family:Georgia,serif;font-style:italic}
+.linea.activa{background:#ffcc00;color:#000;opacity:1}
+.activa .orig{font-size:var(--tam);font-weight:900;line-height:1.25}
+.activa .trad{color:#333;font-size:var(--tam);line-height:1.25}
+#cancion{font-size:18px;font-weight:800;color:#fff}
+#manual,#biblio{display:none}
+</style>
+</head>
+<body>
+<h1>🎤 Mi Karaoke</h1>
+<p id="estado">Tocá conectar, después dale play en Spotify. La letra aparece sola.</p>
+<button id="conectar" onclick="login()">Conectar mi Spotify</button>
+<select id="idioma" onchange="cambiarIdioma()">
+<option value="es">Traducir a: Español</option>
+<option value="en">Traducir a: English</option>
+<option value="pt">Traducir a: Português</option>
+<option value="it">Traducir a: Italiano</option>
+<option value="fr">Traducir a: Français</option>
+<option value="de">Traducir a: Deutsch</option>
+</select>
+<div class="fila">
+<button class="sec" onclick="cambiarTam(-4)">A-</button>
+<button class="sec" onclick="cambiarTam(4)">A+</button>
+<button class="sec" onclick="pantallaCompleta()">⛶ Completa</button>
+</div>
+<button class="sec" onclick="verBiblioteca()">📴 Biblioteca offline</button>
+<div id="biblio"></div>
+<div id="manual">
+<p>Modo offline: dale play a la canción descargada en Spotify y tocá ▶ acá al mismo tiempo.</p>
+<button id="btnPlay" onclick="playManual()">▶ Empezar</button>
+<div class="fila">
+<button class="sec" onclick="saltar(-5)">⏪ 5s</button>
+<button class="sec" onclick="reiniciar()">↺ Reiniciar</button>
+<button class="sec" onclick="saltar(5)">5s ⏩</button>
+</div>
+<button class="sec" onclick="salirOffline()">Salir del modo offline</button>
+</div>
+<p id="cancion"></p>
+<div id="karaoke"></div>
+<button class="sec" onclick="ajuste-=0.5">Letra adelantada: atrasar 0.5s</button>
+<button class="sec" onclick="ajuste+=0.5">Letra atrasada: adelantar 0.5s</button>
+<script>
+const CLIENT_ID='44e964e109e943a4ab8d02733c899337';
+const REDIRECT=location.origin+location.pathname;
+const $=id=>document.getElementById(id);
+let token=localStorage.getItem('sp_token'),refresh=localStorage.getItem('sp_refresh');
+let trackId='',itemActual=null,lineas=[],tiempos=[],trads=[],actual=-1,ajuste=0,baseSeg=0,baseHora=0;
+let modoOffline=false,pausadoManual=true;
+let tam=+localStorage.getItem('tam_letra')||30;
+document.documentElement.style.setProperty('--tam',tam+'px');
+function cambiarTam(d){tam=Math.min(60,Math.max(18,tam+d));localStorage.setItem('tam_letra',tam);document.documentElement.style.setProperty('--tam',tam+'px');}
+function pantallaCompleta(){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen();}
+let bloqueo=null;
+async function mantenerPantalla(){try{bloqueo=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')mantenerPantalla();});
+document.addEventListener('click',mantenerPantalla,{once:true});
+$('idioma').value=localStorage.getItem('idioma_destino')||'es';
+function cambiarIdioma(){localStorage.setItem('idioma_destino',$('idioma').value);if(itemActual&&!modoOffline)buscarLetra(itemActual);}
+function registrar(clave,artista,nombre){let b=JSON.parse(localStorage.getItem('biblioteca')||'[]');b=b.filter(x=>x.clave!==clave);b.unshift({clave,artista,nombre});localStorage.setItem('biblioteca',JSON.stringify(b));}
+function verBiblioteca(){let b=JSON.parse(localStorage.getItem('biblioteca')||'[]');let d=$('biblio');d.style.display=d.style.display==='block'?'none':'block';
+d.innerHTML=b.length?b.map(x=>`<button class="sec" onclick="abrirOffline('${x.clave}')">${x.artista} - ${x.nombre}</button>`).join(''):'<p>Todavía no hay canciones guardadas. Escuchá una online primero y queda acá.</p>';}
+function abrirOffline(clave){let g=JSON.parse(localStorage.getItem(clave)||'null');if(!g)return;let b=JSON.parse(localStorage.getItem('biblioteca')||'[]').find(x=>x.clave===clave);
+modoOffline=true;pausadoManual=true;baseSeg=0;actual=-1;ajuste=0;lineas=g.lineas;tiempos=g.tiempos;trads=g.trads;
+$('cancion').textContent=b?b.artista+' - '+b.nombre:'';$('estado').textContent='📴 Modo offline';$('manual').style.display='block';$('biblio').style.display='none';$('btnPlay').textContent='▶ Empezar';dibujar();window.scrollTo(0,0);}
+function tiempoManual(){return pausadoManual?baseSeg:baseSeg+(Date.now()-baseHora)/1000;}
+function playManual(){if(pausadoManual){baseHora=Date.now();pausadoManual=false;$('btnPlay').textContent='⏸ Pausar';}else{baseSeg=tiempoManual();pausadoManual=true;$('btnPlay').textContent='▶ Seguir';}}
+function reiniciar(){baseSeg=0;baseHora=Date.now();actual=-1;dibujar();}
+function saltar(s){baseSeg=Math.max(0,tiempoManual()+s);baseHora=Date.now();}
+function salirOffline(){modoOffline=false;pausadoManual=true;trackId='';$('manual').style.display='none';$('estado').textContent='Modo online: dale play en Spotify';}
+function aleatorio(n){let a=new Uint8Array(n);crypto.getRandomValues(a);return [...a].map(x=>'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[x%62]).join('');}
+async function sha(txt){let h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(txt));return btoa(String.fromCharCode(...new Uint8Array(h))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+async function login(){let v=aleatorio(64);localStorage.setItem('sp_verifier',v);
+let p=new URLSearchParams({client_id:CLIENT_ID,response_type:'code',redirect_uri:REDIRECT,scope:'user-read-currently-playing user-read-playback-state',code_challenge_method:'S256',code_challenge:await sha(v)});
+location.href='https://accounts.spotify.com/authorize?'+p;}
+async function pedirToken(body){let r=await fetch('https://accounts.spotify.com/api/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body)});let j=await r.json();
+if(j.access_token){token=j.access_token;localStorage.setItem('sp_token',token);if(j.refresh_token){refresh=j.refresh_token;localStorage.setItem('sp_refresh',refresh);}$('conectar').style.display='none';vigilar();}
+else $('estado').textContent='Error al conectar: '+(j.error_description||j.error||'');}
+async function iniciar(){let code=new URLSearchParams(location.search).get('code');
+if(code){history.replaceState({},'',REDIRECT);await pedirToken({client_id:CLIENT_ID,grant_type:'authorization_code',code,redirect_uri:REDIRECT,code_verifier:localStorage.getItem('sp_verifier')});}
+else if(token){$('conectar').style.display='none';vigilar();}}
+async function vigilar(){if(modoOffline){setTimeout(vigilar,1000);return;}
+try{let r=await fetch('https://api.spotify.com/v1/me/player/currently-playing',{headers:{Authorization:'Bearer '+token}});
+if(r.status===401&&refresh){await pedirToken({client_id:CLIENT_ID,grant_type:'refresh_token',refresh_token:refresh});}
+else if(r.status===204){$('estado').textContent='Conectado ✅ Dale play a una canción en Spotify';}
+else if(r.ok){let j=await r.json();if(j.item){itemActual=j.item;baseSeg=j.progress_ms/1000;baseHora=Date.now();pausadoManual=false;$('estado').textContent=j.is_playing?'▶ Sonando en Spotify':'⏸ Pausado en Spotify';if(j.item.id!==trackId){trackId=j.item.id;buscarLetra(j.item);}}}}
+catch(e){$('estado').textContent='Sin conexión. Usá la Biblioteca offline 📴';}setTimeout(vigilar,1000);}
+async function buscarLetra(item){let artista=item.artists[0].name,nombre=item.name,destino=$('idioma').value;
+$('cancion').textContent=artista+' - '+nombre;$('karaoke').innerHTML='<p>Buscando letra...</p>';lineas=[];tiempos=[];trads=[];actual=-1;
+let clave='letra2_'+item.id+'_'+destino;
+let guardada=JSON.parse(localStorage.getItem(clave)||'null');
+if(guardada){lineas=guardada.lineas;tiempos=guardada.tiempos;trads=guardada.trads;registrar(clave,artista,nombre);dibujar();return;}
+let q=encodeURIComponent(artista+' '+nombre);let datos=await (await fetch('https://lrclib.net/api/search?q='+q)).json();let c=datos.find(x=>x.syncedLyrics);
+if(!c){$('karaoke').innerHTML='<p>No encontré letra sincronizada.</p>';return;}
+c.syncedLyrics.split('\n').forEach(l=>{let m=l.match(/\[(\d+):(\d+\.\d+)\](.*)/);if(m&&m[3].trim()){tiempos.push(+m[1]*60+ +m[2]);lineas.push(m[3].trim());}});
+dibujar();
+for(let i=0;i<lineas.length;i+=8){let bloque=lineas.slice(i,i+8);try{let r=await fetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl='+destino+'&dt=t&q='+encodeURIComponent(bloque.join('\n')));let j=await r.json();let partes=j[0].map(x=>x[0]).join('').split('\n');bloque.forEach((_,k)=>trads.push(partes[k]||''));}catch(e){bloque.forEach(()=>trads.push(''));}}
+localStorage.setItem(clave,JSON.stringify({lineas,tiempos,trads}));registrar(clave,artista,nombre);dibujar();}
+setInterval(()=>{if(!lineas.length)return;let t=(modoOffline?tiempoManual():baseSeg+(Date.now()-baseHora)/1000)+ajuste,n=-1;tiempos.forEach((tt,i)=>{if(t>=tt)n=i;});if(n!==actual){actual=n;dibujar();}},200);
+function dibujar(){$('karaoke').innerHTML=lineas.map((l,i)=>`<div class="linea ${i===actual?'activa':''}" id="l${i}"><div class="orig">${l}</div>${trads[i]&&trads[i].toLowerCase()!==l.toLowerCase()?`<div class="trad">${trads[i]}</div>`:''}</div>`).join('');let el=$('l'+actual);if(el)el.scrollIntoView({behavior:'smooth',block:'center'});}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+iniciar();
+</script>
+</body>
+</html>
